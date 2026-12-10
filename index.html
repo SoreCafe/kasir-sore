@@ -51,6 +51,7 @@ input:focus,select:focus{outline:none;border-color:var(--ink)}
 .btn{appearance:none;border:0;cursor:pointer;background:var(--ink);color:#fff;padding:9px 14px;border-radius:8px;font:inherit;font-size:13.5px;font-weight:700}
 .btn:disabled,.ghost:disabled{opacity:.4;cursor:default}
 .ghost{appearance:none;cursor:pointer;background:transparent;color:var(--ink);border:1px solid var(--line);padding:8px 12px;border-radius:8px;font:inherit;font-size:13px;font-weight:600}
+.danger{appearance:none;cursor:pointer;background:transparent;color:var(--danger);border:1px solid var(--danger);padding:8px 12px;border-radius:8px;font:inherit;font-size:13px;font-weight:700}
 .small{padding:5px 9px;font-size:12px}
 .icon{appearance:none;cursor:pointer;width:30px;height:30px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:16px;color:var(--muted)}
 .seg-row{display:flex;gap:6px;margin-bottom:14px;flex-wrap:wrap}
@@ -147,6 +148,7 @@ const UNIT_MAP = {
 };
 const VIEWS = [['home','Beranda'],['bahan','Bahan Baku'],['produk','Produk'],['hpp','Hpp'],['penjualan','Penjualan'],['laporan','Laporan'],['data','Data']];
 const STORES = ['bahan','pembelian','produk','resep','transaksi'];
+const STORES_MASTER = ['bahan','pembelian','produk','resep'];
 
 /* =========================================================
    DATABASE LOKAL (IndexedDB)
@@ -1292,6 +1294,29 @@ function barChart(rows, kosong) {
 }
 
 /* =========================================================
+   HAPUS DATA BAHAN DAN PRODUK
+   Riwayat transaksi tetap ada. Logo nota dan lebar nota tidak ikut terhapus.
+   ========================================================= */
+async function hapusDataMaster() {
+  if (!confirm('Hapus semua bahan, pembelian, produk, dan resep? Riwayat transaksi tetap ada.')) return;
+  if (!confirm('Yakin? Data ini tidak bisa dikembalikan kecuali dari file backup.')) return;
+  try {
+    for (const s of STORES_MASTER) {
+      await tulisDb(s, os => os.clear());
+      D[s] = [];
+    }
+    S.lines = [];
+    S.selProduk = null;
+    S.cart = kosongCart();
+    S.bayarPanel = false;
+    toast('Data bahan dan produk sudah dihapus.');
+  } catch (e) {
+    toast('Gagal menghapus: ' + e.message, true, 4000);
+  }
+  render();
+}
+
+/* =========================================================
    DATA: EKSPOR, BACKUP, RESTORE, LOGO, DAN LEBAR NOTA
    ========================================================= */
 function viewData() {
@@ -1332,7 +1357,11 @@ function viewData() {
     <div class="seg-row">
       ${[32, 42, 48].map(n => `<button class="seg ${lebar === n ? 'on' : ''}" onclick="setLebar(${n})">${n} karakter</button>`).join('')}
     </div>
-    <div class="row"><button class="btn" onclick="tesCetak()">Tes cetak lebar</button></div>`;
+    <div class="row"><button class="btn" onclick="tesCetak()">Tes cetak lebar</button></div>
+
+    <h2 style="margin-top:28px;color:var(--danger)">Hapus data bahan dan produk</h2>
+    <p class="note">Menghapus semua bahan, pembelian, produk, dan resep. Riwayat transaksi tetap ada. Buat backup dulu sebelum menghapus.</p>
+    <div class="row"><button class="danger" onclick="hapusDataMaster()">Hapus semua bahan dan produk</button></div>`;
 }
 
 function setExpMode(m) { S.exp.mode = m; render(); }
