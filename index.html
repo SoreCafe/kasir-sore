@@ -305,8 +305,10 @@ function nomorBerikut() {
   return 'SC-' + String(maks + 1).padStart(6, '0');
 }
 
+/* Transaksi disimpan dengan tanggal dan jam yang diisi kasir. Kosong berarti sekarang. */
 async function simpanTransaksi(d) {
   if (d.status === 'Open' && !d.nama.trim()) throw err('Isi nama customer untuk open bill.');
+  if (d.tgl && d.tgl > hariIni()) throw err('Tanggal tidak boleh lebih dari hari ini.');
   const items = (d.items || []).filter(i => i.qty > 0);
   if (!items.length) throw err('Pesanan masih kosong.');
 
@@ -344,8 +346,8 @@ async function simpanTransaksi(d) {
   const tx = {
     id: lama ? lama.id : newId('TRX'),
     nomor: lama ? lama.nomor : nomorBerikut(),
-    tanggal: lama ? lama.tanggal : hariIni(),
-    jam: lama ? lama.jam : jamIni(),
+    tanggal: lama ? lama.tanggal : (d.tgl || hariIni()),
+    jam: lama ? lama.jam : (d.jam || jamIni()),
     nama: d.nama.trim(), status: d.status,
     subtotal, diskon_tipe: tipe, diskon_nilai: tipe ? nilai : '', diskon_rp: diskon, total,
     metode, bayar, kembali, items: detail
@@ -759,7 +761,8 @@ const S = {
   det: { mode: 'harian', tanggal: '' },
   exp: { mode: 'harian', tanggal: hariIni() }
 };
-function kosongCart() { return { id: null, nomor: '', nama: '', items: [], dtipe: '', dnilai: '' }; }
+/* tgl dan jam kosong berarti memakai tanggal dan jam saat transaksi disimpan. */
+function kosongCart() { return { id: null, nomor: '', nama: '', items: [], dtipe: '', dnilai: '', tgl: '', jam: '' }; }
 
 /* =========================================================
    NAVIGASI & RENDER
@@ -1024,10 +1027,13 @@ function hitungCart() {
   return { subtotal, diskon, total: subtotal - diskon };
 }
 
+/* Isian yang sedang diketik disimpan dulu sebelum layar diganti. */
 function syncCart() {
   if ($('c-nama')) S.cart.nama = $('c-nama').value;
   if ($('c-dtipe')) S.cart.dtipe = $('c-dtipe').value;
   if ($('c-dnilai')) S.cart.dnilai = $('c-dnilai').value;
+  if ($('c-tgl')) S.cart.tgl = $('c-tgl').value;
+  if ($('c-jam')) S.cart.jam = $('c-jam').value;
   if ($('c-bayar')) S.bayarInput = $('c-bayar').value;
 }
 
@@ -1063,6 +1069,11 @@ function viewKasir() {
       <section class="cart">
         <h2>${c.nomor ? 'Open bill ' + esc(c.nomor) : 'Pesanan baru'}</h2>
         <label>Nama customer <input id="c-nama" value="${esc(c.nama)}" placeholder="Wajib untuk open bill"></label>
+        <div class="two">
+          <label>Tanggal <input type="date" id="c-tgl" value="${esc(c.tgl || hariIni())}" max="${hariIni()}"></label>
+          <label>Jam <input type="time" id="c-jam" value="${esc(c.jam)}"></label>
+        </div>
+        <p class="note" style="margin:-4px 0 8px">Tanggal dan jam default: hari ini dan jam sekarang. Ubah untuk penjualan lampau.</p>
         <div>${items || '<p class="empty" style="padding:8px 0">Belum ada menu dipilih. Ketuk menu di kiri.</p>'}</div>
         <div class="two">
           <label>Diskon <select id="c-dtipe" onchange="syncCart();render()">
@@ -1112,7 +1123,8 @@ function kosongkanCart() {
 }
 
 function payloadCart(status) {
-  return { id: S.cart.id, nama: S.cart.nama, items: S.cart.items, dtipe: S.cart.dtipe, dnilai: S.cart.dnilai, status };
+  return { id: S.cart.id, nama: S.cart.nama, items: S.cart.items, dtipe: S.cart.dtipe, dnilai: S.cart.dnilai,
+           tgl: S.cart.tgl, jam: S.cart.jam, status };
 }
 
 function simpanOpenUi() {
@@ -1160,6 +1172,7 @@ function updateKembali(total) {
   $('t-kem').textContent = rp(Math.max(bayar - total, 0));
 }
 
+/* Pembayaran: simpan transaksi, lalu langsung cetak nota. */
 function konfirmasiBayar() {
   syncCart();
   const total = hitungCart().total;
@@ -1192,7 +1205,8 @@ function bukaOpen(id) {
   const t = D.transaksi.find(x => x.id === id);
   if (!t) return;
   S.cart = { id: t.id, nomor: t.nomor, nama: t.nama, items: t.items.map(i => ({ id_produk: i.id_produk, qty: i.qty })),
-             dtipe: t.diskon_tipe || '', dnilai: t.diskon_nilai === '' || t.diskon_nilai === undefined ? '' : String(t.diskon_nilai) };
+             dtipe: t.diskon_tipe || '', dnilai: t.diskon_nilai === '' || t.diskon_nilai === undefined ? '' : String(t.diskon_nilai),
+             tgl: t.tanggal, jam: t.jam };
   S.pTab = 'baru'; S.bayarPanel = false; render();
 }
 function hapusOpen(id) {
