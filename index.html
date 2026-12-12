@@ -568,6 +568,7 @@ function buatTeksNota(tx) {
     }
     L.push(dua('Total', 'Rp' + r0(tx.total)));
     L.push(dua(metode, 'Rp' + r0(tx.bayar)));
+    if (tx.metode === 'Cash') L.push(dua('Kembali', 'Rp' + r0(tx.kembali)));
     L.push('');
     L.push('@THANK YOU FOR COMING');
     L.push('@- GOOD FOOD, GOOD MOOD,');
