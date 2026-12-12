@@ -153,6 +153,13 @@ const VIEWS = [['home','Beranda'],['bahan','Bahan Baku'],['produk','Produk'],['h
 const STORES = ['bahan','pembelian','produk','resep','transaksi'];
 const STORES_MASTER = ['bahan','pembelian','produk','resep'];
 
+/* Pengaturan rekap ke Google Sheet (disimpan di tablet). */
+const SYNC = {
+  url: localStorage.getItem('syncUrl') || '',
+  key: localStorage.getItem('syncKey') || '',
+  jalan: false
+};
+
 /* =========================================================
    DATABASE LOKAL (IndexedDB)
    ========================================================= */
@@ -400,6 +407,85 @@ function laporan(mode, acuan) {
 
   return { dari, sampai, acuan, ringkas: { jumlah: semua.length, omzet, diskon, qris, cash }, grafik, items, belumLaku, daftar };
 }
+
+/* =========================================================
+   REKAP KE GOOGLE SHEET (lewat Apps Script)
+   Transaksi lunas dikirim satu per satu. Yang gagal (misalnya internet mati)
+   ditandai belum terkirim dan dicoba lagi otomatis.
+   ========================================================= */
+function sumberRekap(t) {
+  return {
+    tanggal: t.tanggal,
+    jam: t.jam,
+    nomor: t.nomor,
+    customer: t.nama,
+    metode: t.metode === 'Cash' ? 'Tunai' : t.metode,
+    subtotal: t.subtotal,
+    diskon: t.diskon_rp,
+    total: t.total,
+    bayar: t.bayar,
+    kembali: t.kembali || 0,
+    items: t.items.map(i => ({ nama: i.nama, qty: i.qty, harga: i.harga, subtotal: i.subtotal }))
+  };
+}
+
+function statusSync() {
+  const lunas = D.transaksi.filter(t => t.status === 'Lunas');
+  const terkirim = lunas.filter(t => t.terkirim).length;
+  return { terkirim, antre: lunas.length - terkirim };
+}
+
+function statusSyncText() {
+  const s = statusSync();
+  if (!SYNC.url || !SYNC.key) return 'Belum diatur. Isi alamat dan kunci di bawah.';
+  return `Terkirim: ${s.terkirim} · Menunggu: ${s.antre}`;
+}
+
+function updateSyncUI() {
+  const el = $('sync-status');
+  if (el) el.textContent = statusSyncText();
+}
+
+async function kirimAntrean() {
+  if (SYNC.jalan || !SYNC.url || !SYNC.key || !navigator.onLine) return;
+  SYNC.jalan = true;
+  try {
+    const antre = D.transaksi.filter(t => t.status === 'Lunas' && !t.terkirim).sort(urutTx);
+    for (const t of antre) {
+      const res = await fetch(SYNC.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ key: SYNC.key, transaksi: sumberRekap(t) })
+      });
+      const j = await res.json();
+      if (!j.ok) throw err(j.error || 'Gagal kirim');
+      t.terkirim = true;
+      await simpan('transaksi', t);
+    }
+  } catch (e) {
+    /* Gagal sementara. Transaksi tetap menunggu dan dicoba lagi nanti. */
+  } finally {
+    SYNC.jalan = false;
+    updateSyncUI();
+  }
+}
+
+function simpanSync() {
+  const url = $('sync-url').value.trim();
+  const key = $('sync-key').value.trim();
+  if (url && !/^https:\/\/script\.google\.com\//.test(url)) return toast('Alamat harus dimulai https://script.google.com/', true, 4000);
+  localStorage.setItem('syncUrl', url);
+  localStorage.setItem('syncKey', key);
+  SYNC.url = url;
+  SYNC.key = key;
+  toast('Pengaturan disimpan. Mengirim antrean...');
+  kirimAntrean();
+}
+
+/* Coba kirim saat tersambung internet, saat aplikasi kembali terlihat, dan tiap satu menit. */
+window.addEventListener('online', kirimAntrean);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') kirimAntrean(); });
+setInterval(kirimAntrean, 60000);
 
 /* =========================================================
    CETAK BLUETOOTH
@@ -855,6 +941,7 @@ function render() {
   $('main').innerHTML = map[S.view]();
   if (S.view === 'bahan') previewBeli();
   renderModal();
+  updateSyncUI();
 }
 
 async function aksi(fn, okMsg) {
@@ -1244,7 +1331,7 @@ function updateKembali(total) {
   $('t-kem').textContent = rp(Math.max(bayar - total, 0));
 }
 
-/* Pembayaran: simpan transaksi, lalu langsung cetak nota. */
+/* Pembayaran: simpan transaksi, lalu langsung cetak nota dan kirim ke Sheet. */
 function konfirmasiBayar() {
   syncCart();
   const total = hitungCart().total;
@@ -1256,6 +1343,7 @@ function konfirmasiBayar() {
     S.lastTx = tx;
     S.cart = kosongCart(); S.bayarPanel = false; S.bayarInput = '';
     await cetakNota(tx);
+    kirimAntrean();
   }, 'Pembayaran tersimpan.');
 }
 
@@ -1448,7 +1536,7 @@ async function hapusDataMaster() {
 }
 
 /* =========================================================
-   DATA: EKSPOR, BACKUP, RESTORE, LOGO, DAN LEBAR NOTA
+   DATA: EKSPOR, BACKUP, RESTORE, SINKRON, LOGO, DAN LEBAR NOTA
    ========================================================= */
 function viewData() {
   const adaLogo = !!logoNota();
@@ -1457,7 +1545,16 @@ function viewData() {
     <h1>Data</h1>
     <p class="sub">Semua data disimpan di tablet ini. Buat backup secara berkala, lalu simpan filenya di tempat aman.</p>
 
-    <h2>Download ke Google Sheets</h2>
+    <h2>Rekap otomatis ke Google Sheets</h2>
+    <p class="note" id="sync-status">${esc(statusSyncText())}</p>
+    <label>Alamat layanan (URL berakhiran /exec)
+      <input id="sync-url" value="${esc(SYNC.url)}" placeholder="https://script.google.com/macros/s/.../exec"></label>
+    <label>Kunci
+      <input id="sync-key" type="password" value="${esc(SYNC.key)}" placeholder="Kunci dari Apps Script"></label>
+    <div class="row"><button class="btn" onclick="simpanSync()">Simpan dan kirim sekarang</button></div>
+    <p class="note" style="margin-top:8px">Transaksi lunas dikirim otomatis. Kalau internet mati, transaksi menunggu dan dikirim saat tersambung lagi.</p>
+
+    <h2 style="margin-top:28px">Download ke Google Sheets (manual)</h2>
     <p class="note">File CSV ini dibuka langsung di Google Sheets. Di Android, pilih Google Sheets dari menu Bagikan.</p>
     <div class="row">
       <div class="seg-row" style="margin:0">
@@ -1558,6 +1655,7 @@ async function mulai() {
   } catch (e) { /* tidak didukung: pasangkan dari tombol */ }
   updatePrinterUI();
   go('home');
+  kirimAntrean();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 mulai();
