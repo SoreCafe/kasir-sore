@@ -106,6 +106,8 @@ td.actions{text-align:right;white-space:nowrap}
 .toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,16px);opacity:0;background:var(--ink);color:#fff;padding:9px 14px;border-radius:8px;font-weight:600;font-size:13px;transition:opacity .2s,transform .2s;pointer-events:none;max-width:90vw;z-index:60}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .toast.bad{background:var(--danger)}
+.modal-bg{position:fixed;inset:0;background:rgba(30,27,46,.45);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+.modal{background:#fff;border-radius:14px;padding:18px;max-width:460px;width:100%;max-height:90vh;overflow:auto;-webkit-user-select:text;user-select:text}
 @media (max-width:860px){
   .app{grid-template-columns:1fr;grid-template-rows:auto 1fr}
   aside{flex-direction:row;align-items:center;padding:8px 10px;gap:10px;flex-wrap:wrap}
@@ -132,6 +134,7 @@ td.actions{text-align:right;white-space:nowrap}
   <main id="main"></main>
 </div>
 <div id="toast" class="toast" role="status"></div>
+<div id="modal"></div>
 
 <script>
 /* =========================================================
@@ -392,7 +395,7 @@ function laporan(mode, acuan) {
   }));
   const items = Object.values(per).sort((a, b) => (b.qty - a.qty) || (b.omzet - a.omzet));
   const belumLaku = D.produk.filter(p => p.aktif !== 'Tidak' && !per[p.id]).map(p => ({ nama: p.nama }));
-  const daftar = semua.map(t => ({ tanggal: t.tanggal, jam: t.jam, nomor: t.nomor, customer: t.nama, metode: t.metode, total: t.total }))
+  const daftar = semua.map(t => ({ id: t.id, tanggal: t.tanggal, jam: t.jam, nomor: t.nomor, customer: t.nama, metode: t.metode, total: t.total }))
     .sort((a, b) => ((a.tanggal + a.jam) < (b.tanggal + b.jam)) ? 1 : -1);
 
   return { dari, sampai, acuan, ringkas: { jumlah: semua.length, omzet, diskon, qris, cash }, grafik, items, belumLaku, daftar };
@@ -759,11 +762,55 @@ const S = {
   metode: 'Cash',
   bayarInput: '',
   lastTx: null,
+  lihatTx: null,
   det: { mode: 'harian', tanggal: '' },
   exp: { mode: 'harian', tanggal: hariIni() }
 };
 /* tgl dan jam kosong berarti memakai tanggal dan jam saat transaksi disimpan. */
 function kosongCart() { return { id: null, nomor: '', nama: '', items: [], dtipe: '', dnilai: '', tgl: '', jam: '' }; }
+
+/* =========================================================
+   RIWAYAT TRANSAKSI DETAIL (pop-up)
+   ========================================================= */
+function bukaTx(id) { S.lihatTx = id; renderModal(); }
+function tutupTx() { S.lihatTx = null; renderModal(); }
+
+function renderModal() {
+  $('modal').innerHTML = modalTx();
+}
+
+function modalTx() {
+  if (!S.lihatTx) return '';
+  const t = D.transaksi.find(x => x.id === S.lihatTx);
+  if (!t) return '';
+  const metode = t.metode === 'Cash' ? 'Tunai' : (t.metode || '-');
+  return `<div class="modal-bg" onclick="if(event.target===this)tutupTx()">
+    <div class="modal">
+      <div class="topbar" style="justify-content:space-between">
+        <div>
+          <h2 style="margin:0">${esc(t.nomor)}</h2>
+          <div class="muted" style="font-size:12px">${esc(lblTgl(t.tanggal))} · ${esc(t.jam)}${t.nama ? ' · ' + esc(t.nama) : ''}</div>
+        </div>
+        <button class="icon" onclick="tutupTx()">×</button>
+      </div>
+      <table style="margin-top:10px">
+        <thead><tr><th>Menu</th><th class="num">Qty</th><th class="num">Harga</th><th class="num">Subtotal</th></tr></thead>
+        <tbody>${t.items.map(i => `<tr><td>${esc(i.nama)}</td><td class="num">${i.qty}</td><td class="num">${rp(i.harga)}</td><td class="num">${rp(i.subtotal)}</td></tr>`).join('')}</tbody>
+      </table>
+      <div class="ctotal" style="margin-top:12px">
+        <div><span>Subtotal</span><strong>${rp(t.subtotal)}</strong></div>
+        ${Number(t.diskon_rp) ? `<div><span>Diskon</span><strong>− ${rp(t.diskon_rp)}</strong></div>` : ''}
+        <div><span>Total</span><strong class="big">${rp(t.total)}</strong></div>
+        <div><span>${esc(metode)}</span><strong>${rp(t.bayar)}</strong></div>
+        ${t.metode === 'Cash' ? `<div><span>Kembali</span><strong>${rp(t.kembali)}</strong></div>` : ''}
+      </div>
+      <div class="row">
+        <button class="btn" onclick="cetakUlang('${t.id}')">Cetak ulang nota</button>
+        <button class="ghost" onclick="tutupTx()">Tutup</button>
+      </div>
+    </div>
+  </div>`;
+}
 
 /* =========================================================
    NAVIGASI & RENDER
@@ -784,6 +831,7 @@ function render() {
                 laporan: viewLaporan, detail: viewDetail, data: viewData };
   $('main').innerHTML = map[S.view]();
   if (S.view === 'bahan') previewBeli();
+  renderModal();
 }
 
 async function aksi(fn, okMsg) {
@@ -1221,9 +1269,10 @@ function viewHari() {
   return `<div class="stats" style="margin-top:12px">
       <div class="stat"><b>${list.length}</b><span>Transaksi hari ini</span></div>
       <div class="stat"><b>${rp(omzet)}</b><span>Omzet hari ini</span></div></div>
-    ${list.length ? `<table><thead><tr><th>Jam</th><th>Nomor</th><th>Customer</th><th>Metode</th><th class="num">Total</th><th></th></tr></thead><tbody>
-      ${list.map(t => `<tr><td>${esc(t.jam)}</td><td>${esc(t.nomor)}</td><td>${esc(t.nama) || '<span class="muted">–</span>'}</td><td>${esc(t.metode)}</td>
-      <td class="num">${rp(t.total)}</td><td class="actions"><button class="ghost small" onclick="cetakUlang('${t.id}')">Cetak nota</button></td></tr>`).join('')}</tbody></table>`
+    ${list.length ? `<p class="note">Ketuk baris untuk melihat isi pesanan.</p>
+    <table><thead><tr><th>Jam</th><th>Nomor</th><th>Customer</th><th>Metode</th><th class="num">Total</th><th></th></tr></thead><tbody>
+      ${list.map(t => `<tr class="click" onclick="bukaTx('${t.id}')"><td>${esc(t.jam)}</td><td>${esc(t.nomor)}</td><td>${esc(t.nama) || '<span class="muted">–</span>'}</td><td>${esc(t.metode)}</td>
+      <td class="num">${rp(t.total)}</td><td class="actions"><button class="ghost small" onclick="event.stopPropagation();cetakUlang('${t.id}')">Cetak nota</button></td></tr>`).join('')}</tbody></table>`
       : '<p class="empty">Belum ada transaksi hari ini.</p>'}`;
 }
 
@@ -1292,8 +1341,9 @@ function viewDetail() {
       </section>
     </div>
     <div class="sec"><h2>Daftar transaksi</h2>
-      ${d.daftar.length ? `<table><thead><tr><th>Tanggal</th><th>Jam</th><th>Nomor</th><th>Customer</th><th>Metode</th><th class="num">Total</th></tr></thead><tbody>
-        ${d.daftar.map(t => `<tr><td>${esc(lblTgl(t.tanggal))}</td><td>${esc(t.jam)}</td><td>${esc(t.nomor)}</td><td>${esc(t.customer) || '<span class="muted">–</span>'}</td><td>${esc(t.metode)}</td><td class="num">${rp(t.total)}</td></tr>`).join('')}</tbody></table>`
+      ${d.daftar.length ? `<p class="note">Ketuk baris untuk melihat isi pesanan.</p>
+        <table><thead><tr><th>Tanggal</th><th>Jam</th><th>Nomor</th><th>Customer</th><th>Metode</th><th class="num">Total</th></tr></thead><tbody>
+        ${d.daftar.map(t => `<tr class="click" onclick="bukaTx('${t.id}')"><td>${esc(lblTgl(t.tanggal))}</td><td>${esc(t.jam)}</td><td>${esc(t.nomor)}</td><td>${esc(t.customer) || '<span class="muted">–</span>'}</td><td>${esc(t.metode)}</td><td class="num">${rp(t.total)}</td></tr>`).join('')}</tbody></table>`
         : '<p class="empty">Belum ada transaksi pada periode ini.</p>'}
     </div>`;
 }
