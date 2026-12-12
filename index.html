@@ -149,7 +149,7 @@ const UNIT_MAP = {
   butir:  { base: 'butir',  factor: 1 },
   lembar: { base: 'lembar', factor: 1 }
 };
-const VIEWS = [['home','Beranda'],['bahan','Bahan Baku'],['produk','Produk'],['hpp','Hpp'],['penjualan','Penjualan'],['laporan','Laporan'],['data','Data']];
+const VIEWS = [['home','Beranda'],['bahan','Bahan Baku'],['produk','Produk'],['hpp','Hpp'],['penjualan','Penjualan'],['laporan','Laporan'],['transaksi','Transaksi'],['data','Data']];
 const STORES = ['bahan','pembelian','produk','resep','transaksi'];
 const STORES_MASTER = ['bahan','pembelian','produk','resep'];
 
@@ -764,7 +764,9 @@ const S = {
   lastTx: null,
   lihatTx: null,
   det: { mode: 'harian', tanggal: '' },
-  exp: { mode: 'harian', tanggal: hariIni() }
+  exp: { mode: 'harian', tanggal: hariIni() },
+  trx: { tanggal: hariIni() },
+  trxQ: ''
 };
 /* tgl dan jam kosong berarti memakai tanggal dan jam saat transaksi disimpan. */
 function kosongCart() { return { id: null, nomor: '', nama: '', items: [], dtipe: '', dnilai: '', tgl: '', jam: '' }; }
@@ -828,7 +830,7 @@ function go(v) {
 }
 function render() {
   const map = { home: viewHome, bahan: viewBahan, produk: viewProduk, hpp: viewHpp, penjualan: viewPenjualan,
-                laporan: viewLaporan, detail: viewDetail, data: viewData };
+                laporan: viewLaporan, detail: viewDetail, transaksi: viewTransaksi, data: viewData };
   $('main').innerHTML = map[S.view]();
   if (S.view === 'bahan') previewBeli();
   renderModal();
@@ -1349,6 +1351,49 @@ function viewDetail() {
 }
 function setDetMode(m) { S.det.mode = m; render(); }
 function setDetTanggal(v) { if (v) { S.det.tanggal = v; render(); } }
+
+/* =========================================================
+   TRANSAKSI (menu khusus: transaksi lunas saja)
+   ========================================================= */
+function viewTransaksi() {
+  return `
+    <h1>Transaksi</h1>
+    <p class="sub">Transaksi yang sudah dibayar. Ketuk baris untuk melihat isi pesanan.</p>
+    <div class="row" style="margin-bottom:14px">
+      <input type="date" value="${esc(S.trx.tanggal)}" max="${hariIni()}" onchange="setTrxTanggal(this.value)" style="width:auto">
+      <input type="search" placeholder="Cari nomor atau nama customer…" value="${esc(S.trxQ)}" oninput="cariTrx(this.value)" style="max-width:320px">
+    </div>
+    <div id="trx-list">${listTrx()}</div>`;
+}
+
+function listTrx() {
+  const q = S.trxQ.trim().toLowerCase();
+  const semua = D.transaksi.filter(t => t.status === 'Lunas' && t.tanggal === S.trx.tanggal);
+  if (!semua.length) return '<p class="empty">Belum ada transaksi pada tanggal ini.</p>';
+  const list = semua
+    .filter(t => !q || String(t.nomor).toLowerCase().includes(q) || String(t.nama || '').toLowerCase().includes(q))
+    .sort((a, b) => (a.jam < b.jam ? 1 : -1));
+  const omzet = list.reduce((s, t) => s + t.total, 0);
+  return `
+    <div class="stats">
+      <div class="stat"><b>${list.length}</b><span>Transaksi</span></div>
+      <div class="stat"><b>${rp(omzet)}</b><span>Total</span></div>
+    </div>
+    ${list.length ? `<table><thead><tr><th>Tanggal</th><th>Jam</th><th>Nomor</th><th>Customer</th><th>Metode</th><th class="num">Total</th></tr></thead><tbody>
+      ${list.map(t => `<tr class="click" onclick="bukaTx('${t.id}')"><td>${esc(lblTgl(t.tanggal))}</td><td>${esc(t.jam)}</td><td>${esc(t.nomor)}</td><td>${esc(t.nama) || '<span class="muted">–</span>'}</td><td>${esc(t.metode)}</td><td class="num">${rp(t.total)}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="empty">Tidak ada transaksi yang cocok dengan pencarian.</p>'}`;
+}
+
+function cariTrx(v) {
+  S.trxQ = v;
+  $('trx-list').innerHTML = listTrx();
+}
+
+function setTrxTanggal(v) {
+  if (!v) return;
+  S.trx.tanggal = v;
+  render();
+}
 
 function barChart(rows, kosong) {
   if (!rows.length) return `<p class="empty">${esc(kosong)}</p>`;
