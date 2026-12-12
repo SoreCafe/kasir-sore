@@ -663,6 +663,27 @@ async function tesCetak() {
 }
 
 /* =========================================================
+   LAYAR TETAP AKTIF (Wake Lock) DAN SAMBUNG ULANG OTOMATIS
+   ========================================================= */
+let wakeLock = null;
+
+/* Menahan layar tetap menyala selama aplikasi terbuka. Dipanggil ulang saat aplikasi kembali terlihat. */
+async function aktifkanLayarTetap() {
+  if (!('wakeLock' in navigator)) return;
+  try {
+    if (wakeLock && !wakeLock.released) return;
+    wakeLock = await navigator.wakeLock.request('screen');
+  } catch (e) { /* tidak didukung atau ditolak sistem */ }
+}
+
+/* Saat aplikasi kembali terlihat: tahan layar lagi dan sambung ulang printer bila terputus. */
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  aktifkanLayarTetap();
+  if (PR.dev && !PR.chr) sambungPrinter();
+});
+
+/* =========================================================
    EKSPOR CSV (dibuka langsung di Google Sheets)
    ========================================================= */
 /* Sel CSV: diberi tanda kutip jika berisi koma, kutip, atau enter. */
@@ -1518,6 +1539,7 @@ async function imporData(input) {
    ========================================================= */
 async function mulai() {
   buildNav();
+  aktifkanLayarTetap();
   try {
     await bukaDb();
     await muatDb();
